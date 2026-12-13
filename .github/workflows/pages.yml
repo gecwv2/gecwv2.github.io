@@ -1,0 +1,84 @@
+# Lives in the PUBLIC repo gecwv2/gecwv2.github.io as .github/workflows/pages.yml
+# (this copy in gecwv2/gecw is the source of truth; see README.md beside it).
+#
+# Builds the public site from the private gecwv2/gecw repo and deploys it to GitHub Pages,
+# so the build uses the free Actions minutes of a public repo.
+#
+# Started by workflow_dispatch only: from gecwv2/gecw on a push to main, and from the
+# Google Apps Script sheet watcher after sheet edits.
+#
+# The logs of this repo are PUBLIC. Do not print source, sheet IDs or personal details.
+# Never add a pull_request trigger: this workflow can read the private source.
+name: Deploy static site to GitHub Pages
+
+on:
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: Why this rebuild was triggered
+        required: false
+        default: manual
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the private source
+        uses: actions/checkout@v4
+        with:
+          repository: gecwv2/gecw
+          ref: main
+          ssh-key: ${{ secrets.SOURCE_READ_KEY }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Static export (fetches Google Sheets at build time)
+        run: npm run build:export
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+
+      - name: Verify export
+        env:
+          REASON: ${{ inputs.reason }}
+        run: |
+          set -e
+          test -f out/index.html
+          if grep -rl "Failed to load" out --include=*.html; then
+            echo "::error::A Google Sheet failed to load during the build; not deploying." && exit 1
+          fi
+          if [ -n "$(find out -ipath '*admin*' -o -ipath 'out/api*')" ]; then
+            echo "::error::Admin/API paths found in export; not deploying." && exit 1
+          fi
+          echo "Pages: $(find out -name index.html | wc -l)"
+          printf 'source=%s\nreason=%s\nbuilt=%s\n' "$(git rev-parse HEAD)" "$REASON" "$(date -u +%FT%TZ)" > out/BUILD_INFO
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: out
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
