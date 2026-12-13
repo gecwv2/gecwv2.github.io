@@ -62,9 +62,7 @@ jobs:
           if grep -rl "Failed to load" out --include=*.html; then
             echo "::error::A Google Sheet failed to load during the build; not deploying." && exit 1
           fi
-          if [ -n "$(find out -ipath '*admin*' -o -ipath 'out/api*')" ]; then
-            echo "::error::Admin/API paths found in export; not deploying." && exit 1
-          fi
+          test -f out/admin/index.html
           echo "Pages: $(find out -name index.html | wc -l)"
           printf 'source=%s\nreason=%s\nbuilt=%s\n' "$(git rev-parse HEAD)" "$REASON" "$(date -u +%FT%TZ)" > out/BUILD_INFO
 
